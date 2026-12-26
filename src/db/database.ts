@@ -542,6 +542,27 @@ export interface FinanceWidgetData {
   trend: number[];
   updated_at: string;
   dashboard_url?: string;
+  weekly: {
+    expense: number;
+    budget_limit: number;
+    remaining: number;
+    percentage: number;
+    startDate: string;
+    endDate: string;
+    isMoreThrifty: boolean;
+    diffPercentage: number;
+  };
+  monthly: {
+    expense: number;
+    budget_limit: number;
+    remaining: number;
+    percentage: number;
+    label: string;
+    startDate: string;
+    endDate: string;
+    transactionCount: number;
+    averagePerDay: number;
+  };
   meta: {
     mode: 'month' | 'week';
     startDate: string;
@@ -561,29 +582,17 @@ export function getFinanceWidgetData(mode: 'month' | 'week' = 'month', refDate =
   const trend = getRecentDailyExpenseTrend(6, refDate);
   const { monthlyBudget, isCustom } = getMonthlyBudgetConfig();
 
-  let expense = 0;
-  let budgetLimit = 0;
-  let periodLabel = 'MONTH';
-  let startDate = '';
-  let endDate = '';
-  let transactionCount: number | undefined;
+  const weekly = getWeeklyComparison(localRefDate);
+  const cycle = getSalaryCycleSummary(localRefDate);
+  const monthlyRemaining = monthlyBudget - cycle.total;
+  const monthlyPercentage = monthlyBudget > 0 ? Math.round((cycle.total / monthlyBudget) * 100) : 0;
 
-  if (mode === 'week') {
-    const weekly = getWeeklyComparison(localRefDate);
-    expense = weekly.currentWeekTotal;
-    budgetLimit = weekly.budget;
-    periodLabel = 'MINGGU INI';
-    startDate = weekly.currentWeekStart;
-    endDate = weekly.currentWeekEnd;
-  } else {
-    const cycle = getSalaryCycleSummary(localRefDate);
-    expense = cycle.total;
-    budgetLimit = monthlyBudget;
-    periodLabel = cycle.label;
-    startDate = cycle.startDate;
-    endDate = cycle.endDate;
-    transactionCount = cycle.transactionCount;
-  }
+  const isWeekMode = mode === 'week';
+  const expense = isWeekMode ? weekly.currentWeekTotal : cycle.total;
+  const budgetLimit = isWeekMode ? weekly.budget : monthlyBudget;
+  const periodLabel = isWeekMode ? 'MINGGU INI' : cycle.label;
+  const startDate = isWeekMode ? weekly.currentWeekStart : cycle.startDate;
+  const endDate = isWeekMode ? weekly.currentWeekEnd : cycle.endDate;
 
   const income = 0;
   const balance = budgetLimit - expense;
@@ -601,11 +610,32 @@ export function getFinanceWidgetData(mode: 'month' | 'week' = 'month', refDate =
     trend,
     updated_at: new Date().toISOString(),
     ...(config.publicUrl.startsWith('https://') ? { dashboard_url: config.publicUrl } : {}),
+    weekly: {
+      expense: weekly.currentWeekTotal,
+      budget_limit: weekly.budget,
+      remaining: weekly.remainingBudget,
+      percentage: weekly.budgetPercentage,
+      startDate: weekly.currentWeekStart,
+      endDate: weekly.currentWeekEnd,
+      isMoreThrifty: weekly.isMoreThrifty,
+      diffPercentage: weekly.diffPercentage
+    },
+    monthly: {
+      expense: cycle.total,
+      budget_limit: monthlyBudget,
+      remaining: monthlyRemaining,
+      percentage: monthlyPercentage,
+      label: cycle.label,
+      startDate: cycle.startDate,
+      endDate: cycle.endDate,
+      transactionCount: cycle.transactionCount,
+      averagePerDay: cycle.averagePerDay
+    },
     meta: {
       mode,
       startDate,
       endDate,
-      ...(transactionCount !== undefined ? { transactionCount } : {}),
+      ...(!isWeekMode ? { transactionCount: cycle.transactionCount } : {}),
       budgetPercentage,
       isMonthlyBudgetCustom: isCustom
     }

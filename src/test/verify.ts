@@ -167,6 +167,14 @@ async function verifyWidgetEndpoint() {
     if (!Array.isArray(payload.trend) || payload.trend.length !== 6) {
       throw new Error('Field trend widget harus array berisi 6 angka harian');
     }
+    if (
+      !payload.weekly ||
+      !Number.isFinite(Number(payload.weekly.expense)) ||
+      !payload.monthly ||
+      !Number.isFinite(Number(payload.monthly.expense))
+    ) {
+      throw new Error('Field weekly dan monthly pada widget tidak lengkap');
+    }
 
     const weekWidget = getFinanceWidgetData('week');
     if (weekWidget.meta.mode !== 'week') {
