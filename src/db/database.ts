@@ -100,6 +100,7 @@ export function initDatabase() {
   };
 
   setIfMissing('weekly_budget', config.weeklyBudget.toString());
+  setIfMissing('monthly_budget', (config.monthlyBudget > 0 ? config.monthlyBudget : 0).toString());
   setIfMissing('warning_threshold_pct', config.warningThresholdPercent.toString());
   setIfMissing('payday_date', '25');
 }
@@ -488,4 +489,125 @@ export function setSetting(key: string, value: string): void {
     INSERT INTO settings (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
   `).run(key, value);
+}
+
+// Budget Bulanan Efektif: gunakan monthly_budget jika > 0, fallback ke 4x weekly_budget
+export function getMonthlyBudgetConfig(): {
+  monthlyBudget: number;
+  isCustom: boolean;
+  weeklyBudget: number;
+} {
+  const weeklyBudget = parseInt(getSetting('weekly_budget', config.weeklyBudget.toString()), 10) || config.weeklyBudget;
+  const rawMonthly = parseInt(getSetting('monthly_budget', config.monthlyBudget.toString()), 10) || 0;
+  if (rawMonthly > 0) {
+    return { monthlyBudget: rawMonthly, isCustom: true, weeklyBudget };
+  }
+  return { monthlyBudget: weeklyBudget * 4, isCustom: false, weeklyBudget };
+}
+
+// Format tanggal kalender YYYY-MM-DD dalam zona waktu Asia/Jakarta (WIB)
+export function getJakartaDateString(refDate = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(refDate);
+}
+
+// Tren pengeluaran harian N hari terakhir (default 6 hari untuk grafik widget)
+export function getRecentDailyExpenseTrend(days = 6, refDate = new Date()): number[] {
+  const todayStr = getJakartaDateString(refDate);
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const stmt = db.prepare('SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE date = ?');
+
+  const trend: number[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const dt = new Date(Date.UTC(y, m - 1, d - i));
+    const dateStr = dt.toISOString().split('T')[0];
+    const row = stmt.get(dateStr) as { total: number };
+    trend.push(row.total);
+  }
+  return trend;
+}
+
+export interface FinanceWidgetData {
+  currency: string;
+  period: string;
+  income: number;
+  expense: number;
+  balance: number;
+  profit: number;
+  budget_limit: number;
+  trend: number[];
+  updated_at: string;
+  dashboard_url?: string;
+  meta: {
+    mode: 'month' | 'week';
+    startDate: string;
+    endDate: string;
+    transactionCount?: number;
+    budgetPercentage: number;
+    isMonthlyBudgetCustom: boolean;
+  };
+}
+
+// Ringkasan data untuk iOS Scriptable Widget (GET /api/finance/widget)
+export function getFinanceWidgetData(mode: 'month' | 'week' = 'month', refDate = new Date()): FinanceWidgetData {
+  const jakartaDateStr = getJakartaDateString(refDate);
+  const [y, m, d] = jakartaDateStr.split('-').map(Number);
+  const localRefDate = new Date(y, m - 1, d, 12, 0, 0);
+
+  const trend = getRecentDailyExpenseTrend(6, refDate);
+  const { monthlyBudget, isCustom } = getMonthlyBudgetConfig();
+
+  let expense = 0;
+  let budgetLimit = 0;
+  let periodLabel = 'MONTH';
+  let startDate = '';
+  let endDate = '';
+  let transactionCount: number | undefined;
+
+  if (mode === 'week') {
+    const weekly = getWeeklyComparison(localRefDate);
+    expense = weekly.currentWeekTotal;
+    budgetLimit = weekly.budget;
+    periodLabel = 'MINGGU INI';
+    startDate = weekly.currentWeekStart;
+    endDate = weekly.currentWeekEnd;
+  } else {
+    const cycle = getSalaryCycleSummary(localRefDate);
+    expense = cycle.total;
+    budgetLimit = monthlyBudget;
+    periodLabel = cycle.label;
+    startDate = cycle.startDate;
+    endDate = cycle.endDate;
+    transactionCount = cycle.transactionCount;
+  }
+
+  const income = 0;
+  const balance = budgetLimit - expense;
+  const profit = income - expense;
+  const budgetPercentage = budgetLimit > 0 ? Math.round((expense / budgetLimit) * 100) : 0;
+
+  return {
+    currency: 'IDR',
+    period: periodLabel,
+    income,
+    expense,
+    balance,
+    profit,
+    budget_limit: budgetLimit,
+    trend,
+    updated_at: new Date().toISOString(),
+    ...(config.publicUrl.startsWith('https://') ? { dashboard_url: config.publicUrl } : {}),
+    meta: {
+      mode,
+      startDate,
+      endDate,
+      ...(transactionCount !== undefined ? { transactionCount } : {}),
+      budgetPercentage,
+      isMonthlyBudgetCustom: isCustom
+    }
+  };
 }

@@ -137,7 +137,7 @@ export const api = {
   },
 
   // Simpan Pengaturan
-  async updateSettings(settings: { weeklyBudget?: number; warningThresholdPercent?: number; paydayDate?: number }) {
+  async updateSettings(settings: { weeklyBudget?: number; monthlyBudget?: number; warningThresholdPercent?: number; paydayDate?: number }) {
     const res = await authFetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

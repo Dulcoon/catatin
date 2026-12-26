@@ -22,6 +22,7 @@ interface SettingsModalProps {
 
 export function SettingsModal({ open, onOpenChange, onSaved }: SettingsModalProps) {
   const [weeklyBudget, setWeeklyBudget] = useState("500000")
+  const [monthlyBudget, setMonthlyBudget] = useState("")
   const [threshold, setThreshold] = useState("80")
   const [paydayDate, setPaydayDate] = useState("25")
   const [loading, setLoading] = useState(false)
@@ -37,6 +38,11 @@ export function SettingsModal({ open, onOpenChange, onSaved }: SettingsModalProp
       api.getSettings()
         .then((settings) => {
           if (settings.weeklyBudget) setWeeklyBudget(settings.weeklyBudget.toString())
+          if (settings.isMonthlyBudgetCustom && settings.rawMonthlyBudget > 0) {
+            setMonthlyBudget(settings.rawMonthlyBudget.toString())
+          } else {
+            setMonthlyBudget("")
+          }
           if (settings.warningThresholdPercent) setThreshold(settings.warningThresholdPercent.toString())
           if (settings.paydayDate) setPaydayDate(settings.paydayDate.toString())
         })
@@ -53,11 +59,17 @@ export function SettingsModal({ open, onOpenChange, onSaved }: SettingsModalProp
     e.preventDefault()
     setMessage(null)
     const budgetNum = parseInt(weeklyBudget, 10)
+    const monthlyBudgetNum = monthlyBudget.trim() === "" ? 0 : parseInt(monthlyBudget, 10)
     const thresholdNum = parseInt(threshold, 10)
     const paydayNum = parseInt(paydayDate, 10)
 
     if (isNaN(budgetNum) || budgetNum < 10000) {
       setMessage({ type: "error", text: "Target budget minimal Rp 10.000." })
+      return
+    }
+
+    if (monthlyBudget.trim() !== "" && (isNaN(monthlyBudgetNum) || monthlyBudgetNum < 10000)) {
+      setMessage({ type: "error", text: "Target budget bulanan minimal Rp 10.000 (atau kosongkan untuk otomatis 4× mingguan)." })
       return
     }
 
@@ -75,6 +87,7 @@ export function SettingsModal({ open, onOpenChange, onSaved }: SettingsModalProp
     try {
       await api.updateSettings({
         weeklyBudget: budgetNum,
+        monthlyBudget: monthlyBudgetNum,
         warningThresholdPercent: thresholdNum,
         paydayDate: paydayNum,
       })
@@ -160,6 +173,23 @@ export function SettingsModal({ open, onOpenChange, onSaved }: SettingsModalProp
               />
               <span className="text-[11px] text-muted-foreground">
                 Batas pengeluaran per minggu (dihitung Senin s/d Minggu).
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="monthly-budget">Target Budget Bulanan / Siklus (Rp)</Label>
+              <Input
+                id="monthly-budget"
+                type="number"
+                min={0}
+                step={50000}
+                placeholder={`Otomatis: Rp ${((parseInt(weeklyBudget, 10) || 500000) * 4).toLocaleString("id-ID")}`}
+                value={monthlyBudget}
+                onChange={(e) => setMonthlyBudget(e.target.value)}
+                className="bg-secondary/40 font-mono"
+              />
+              <span className="text-[11px] text-muted-foreground">
+                Dipakai di Widget & siklus gajian. Kosongkan untuk otomatis 4× budget mingguan.
               </span>
             </div>
 

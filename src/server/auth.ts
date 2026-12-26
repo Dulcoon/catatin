@@ -123,3 +123,14 @@ export function verifyTelegramSessionToken(token: string): boolean {
     return false;
   }
 }
+
+/**
+ * Membandingkan API key secara timing-safe untuk mencegah timing attack
+ */
+export function verifySecretKey(candidate: string | undefined, expected: string): boolean {
+  if (!candidate || !expected) return false;
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}

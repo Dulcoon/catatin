@@ -7,8 +7,10 @@ import {
   getSalaryCycleSummary,
   getFilteredTransactions,
   getFilteredTransactionsCount,
+  getFinanceWidgetData,
   deleteTransaction
 } from '../db/database.js';
+import { app } from '../server/app.js';
 import { parseWithRegex } from '../services/ai.js';
 import { checkBudgetAlert } from '../services/budget.js';
 import { createTelegramSessionToken, verifyTelegramSessionToken } from '../server/auth.js';
@@ -130,6 +132,58 @@ if (typeof parseReceiptImage !== 'function') {
   throw new Error('Modul parseReceiptImage tidak tersedia!');
 }
 console.log(`✅ 7b. Proteksi Apple Shortcuts iOS aktif (Key: ${config.shortcutApiKey.substring(0, 15)}...).`);
+
+// 7c. Uji Endpoint Read-Only Widget iOS (GET /api/finance/widget)
+async function verifyWidgetEndpoint() {
+  const unauthRes = await app.request('/api/finance/widget');
+  if (unauthRes.status !== 401) {
+    throw new Error(`Endpoint widget seharusnya 401 tanpa auth, dapat ${unauthRes.status}`);
+  }
+
+  const prevWidgetKey = config.widgetApiKey;
+  config.widgetApiKey = 'test_widget_read_only_key';
+  try {
+    const badRes = await app.request('/api/finance/widget', {
+      headers: { Authorization: 'Bearer wrong_key' }
+    });
+    if (badRes.status !== 401) {
+      throw new Error(`Endpoint widget seharusnya 401 untuk key salah, dapat ${badRes.status}`);
+    }
+
+    const okRes = await app.request('/api/finance/widget', {
+      headers: { Authorization: 'Bearer test_widget_read_only_key' }
+    });
+    if (okRes.status !== 200) {
+      throw new Error(`Endpoint widget gagal dengan status ${okRes.status}`);
+    }
+
+    const json = (await okRes.json()) as any;
+    const payload = json.data?.finance || json.data || json;
+    for (const field of ['balance', 'income', 'expense', 'budget_limit']) {
+      if (payload[field] === undefined || !Number.isFinite(Number(payload[field]))) {
+        throw new Error(`Field wajib widget tidak valid: ${field}`);
+      }
+    }
+    if (!Array.isArray(payload.trend) || payload.trend.length !== 6) {
+      throw new Error('Field trend widget harus array berisi 6 angka harian');
+    }
+
+    const weekWidget = getFinanceWidgetData('week');
+    if (weekWidget.meta.mode !== 'week') {
+      throw new Error('Mode week widget gagal diproses');
+    }
+    console.log('✅ 7c. Endpoint GET /api/finance/widget lolos auth & validasi skema Scriptable:', {
+      period: payload.period,
+      expense: payload.expense,
+      budget_limit: payload.budget_limit,
+      balance: payload.balance,
+      trend: payload.trend
+    });
+  } finally {
+    config.widgetApiKey = prevWidgetKey;
+  }
+}
+await verifyWidgetEndpoint();
 
 
 // 8. Uji Hapus Transaksi (Cleanup test records)

@@ -13,12 +13,19 @@ import {
   getFilteredTransactionsCount,
   getWeekDateRange,
   getSalaryCycleSummary,
+  getMonthlyBudgetConfig,
+  getFinanceWidgetData,
   insertTransactions,
   deleteTransaction,
   getSetting,
   setSetting
 } from '../db/database.js';
-import { verifyTelegramWebAppData, createTelegramSessionToken, verifyTelegramSessionToken } from './auth.js';
+import {
+  verifyTelegramWebAppData,
+  createTelegramSessionToken,
+  verifyTelegramSessionToken,
+  verifySecretKey
+} from './auth.js';
 import { runWeeklyRecapJob } from '../services/cron.js';
 import { config } from '../config.js';
 import { parseReceiptImage } from '../services/ai.js';
@@ -73,6 +80,37 @@ app.post('/api/auth/telegram', async (c) => {
 // Cek status sesi
 app.get('/api/auth/me', requireAuth, (c) => {
   return c.json({ authenticated: true });
+});
+
+// -------------------------------------------------------------
+// Endpoint Read-Only iOS Scriptable Widget
+// -------------------------------------------------------------
+app.get('/api/finance/widget', (c) => {
+  const apiKey = c.req.header('x-api-key');
+  const authHeader = c.req.header('authorization');
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.substring(7).trim() : authHeader?.trim();
+  const candidateKey = apiKey?.trim() || bearerToken;
+
+  const tgInitData = c.req.header('x-telegram-init-data');
+  const isWidgetKeyValid = verifySecretKey(candidateKey, config.widgetApiKey);
+  const isSessionValid = !!(bearerToken && verifyTelegramSessionToken(bearerToken));
+  const isInitDataValid = !!(tgInitData && verifyTelegramWebAppData(tgInitData).isValid);
+
+  if (!isWidgetKeyValid && !isSessionValid && !isInitDataValid) {
+    return c.json({
+      success: false,
+      error: 'Unauthorized. Provide a valid read-only API key via Authorization: Bearer <WIDGET_API_KEY>.'
+    }, 401);
+  }
+
+  const periodParam = c.req.query('period');
+  const mode: 'month' | 'week' = periodParam === 'week' ? 'week' : 'month';
+  const financeData = getFinanceWidgetData(mode);
+
+  return c.json({
+    success: true,
+    data: financeData
+  });
 });
 
 // -------------------------------------------------------------
@@ -298,8 +336,12 @@ app.delete('/api/transactions/:id', requireAuth, (c) => {
 
 // Pengaturan
 app.get('/api/settings', requireAuth, (c) => {
+  const { monthlyBudget, isCustom, weeklyBudget } = getMonthlyBudgetConfig();
   return c.json({
-    weeklyBudget: parseInt(getSetting('weekly_budget', '500000'), 10),
+    weeklyBudget,
+    monthlyBudget,
+    isMonthlyBudgetCustom: isCustom,
+    rawMonthlyBudget: isCustom ? monthlyBudget : 0,
     warningThresholdPercent: parseInt(getSetting('warning_threshold_pct', '80'), 10),
     paydayDate: parseInt(getSetting('payday_date', '25'), 10)
   });
@@ -307,14 +349,33 @@ app.get('/api/settings', requireAuth, (c) => {
 
 app.post('/api/settings', requireAuth, async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  if (body.weeklyBudget) {
-    setSetting('weekly_budget', body.weeklyBudget.toString());
+  if (body.weeklyBudget !== undefined) {
+    const val = parseInt(body.weeklyBudget, 10);
+    if (!Number.isFinite(val) || val < 1000) {
+      return c.json({ error: 'Target budget mingguan minimal Rp 1.000.' }, 400);
+    }
+    setSetting('weekly_budget', val.toString());
   }
-  if (body.warningThresholdPercent) {
-    setSetting('warning_threshold_pct', body.warningThresholdPercent.toString());
+  if (body.monthlyBudget !== undefined) {
+    const val = parseInt(body.monthlyBudget, 10);
+    if (!Number.isFinite(val) || val < 0) {
+      return c.json({ error: 'Target budget bulanan tidak valid.' }, 400);
+    }
+    setSetting('monthly_budget', val.toString());
   }
-  if (body.paydayDate) {
-    setSetting('payday_date', body.paydayDate.toString());
+  if (body.warningThresholdPercent !== undefined) {
+    const val = parseInt(body.warningThresholdPercent, 10);
+    if (!Number.isFinite(val) || val < 10 || val > 100) {
+      return c.json({ error: 'Batas persentase peringatan harus antara 10 - 100.' }, 400);
+    }
+    setSetting('warning_threshold_pct', val.toString());
+  }
+  if (body.paydayDate !== undefined) {
+    const val = parseInt(body.paydayDate, 10);
+    if (!Number.isFinite(val) || val < 1 || val > 31) {
+      return c.json({ error: 'Tanggal gajian harus antara 1 - 31.' }, 400);
+    }
+    setSetting('payday_date', val.toString());
   }
   return c.json({ success: true });
 });
